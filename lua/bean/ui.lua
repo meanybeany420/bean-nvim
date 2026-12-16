@@ -8,10 +8,14 @@ function M.setup()
 
   require("lualine").setup({
     options = {
-      theme = {
-        normal = { c = { bg = "#050505", fg = "#5d3036" } },
-        inactive = { c = { bg = "#050505", fg = "#5d3036" } },
-      },
+      theme = function()
+        local colour = { bg = c.bg0, fg = "#5d3036" }
+        if vim.g.colors_name == "bean_refined" then
+          local hl = vim.api.nvim_get_hl(0, { name = "BeanRefinedStatusLine", link = false })
+          colour = { bg = string.format("#%06x", hl.bg), fg = string.format("#%06x", hl.fg) }
+        end
+        return { normal = { c = colour }, inactive = { c = colour } }
+      end,
       globalstatus = true, component_separators = "", section_separators = "",
     },
     sections = {
@@ -49,9 +53,17 @@ function M.setup()
     },
     presets = { command_palette = false },
   })
-  for _, group in ipairs({ "NoiceCmdlineIcon", "NoiceCmdlineIconCmdline", "NoiceCmdlineIconSearch" }) do
-    vim.api.nvim_set_hl(0, group, { fg = c.fg0 })
+  local function colour_command_icons()
+    for _, group in ipairs({ "NoiceCmdlineIcon", "NoiceCmdlineIconCmdline", "NoiceCmdlineIconSearch" }) do
+      vim.api.nvim_set_hl(0, group, { fg = c.fg0 })
+    end
   end
+  colour_command_icons()
+  vim.api.nvim_create_autocmd("ColorScheme", {
+    group = vim.api.nvim_create_augroup("BeanCommandIcons", { clear = true }),
+    pattern = { "bean_theme", "bean_refined" },
+    callback = colour_command_icons,
+  })
 end
 
 return M
