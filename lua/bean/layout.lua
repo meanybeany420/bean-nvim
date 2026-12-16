@@ -1,4 +1,4 @@
-local M = { widths = { relaxed = 0.85, heritage = 0.60 } }
+local M = { widths = { relaxed = 0.85, heritage = 0.65 } }
 local api, fn = vim.api, vim.fn
 
 local function editors()
