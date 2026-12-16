@@ -4,6 +4,13 @@ function M.setup()
   -- Leader is a prefix, not the built-in Space/right motion. Keep timeout
   -- resolution enabled so longer mappings such as Space f still work.
   vim.keymap.set({ "n", "x" }, "<Space>", "<Nop>", { silent = true })
+  vim.keymap.set("n", "<leader>g", function()
+    -- Only wait for a second g here; leave other keys in Neovim's input queue.
+    vim.wait(250, function() return vim.fn.getchar(1) ~= 0 end, 10)
+    local double = vim.fn.getchar(1) == string.byte("g")
+    if double then vim.fn.getchar() end
+    require("bean.layout").toggle(double and "heritage" or "relaxed")
+  end, { desc = "Relaxed (g) / Heritage (gg) layout" })
   vim.keymap.set("n", "<leader>f", function()
     require("config.file_finder").open()
   end, { desc = "Find files (Bean buffer)", nowait = true })
