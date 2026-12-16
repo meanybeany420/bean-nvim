@@ -1,7 +1,11 @@
 local M = {}
 
 function M.setup()
-  require("conform").setup({
+  local conform = require("conform")
+  vim.keymap.set("n", "<leader>cf", function()
+    conform.format({ bufnr = 0, async = true, lsp_format = "fallback" })
+  end, { silent = true, desc = "Format buffer" })
+  conform.setup({
     formatters_by_ft = {
       lua = { "stylua" },
       go = { "goimports", "gofumpt" },

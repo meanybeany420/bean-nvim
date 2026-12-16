@@ -31,6 +31,9 @@ local ok, err = xpcall(function()
   local updated = highlights()
   local changed = {
     Comment = 0x82796d, String = 0x6c7c70, Character = 0x6c7c70,
+    Operator = 0x7f7569, Number = 0x866c9d, Float = 0x866c9d, Boolean = 0xa16865,
+    Statement = 0x6e787d, Conditional = 0x6e787d, Repeat = 0x6e787d, Keyword = 0x6e787d,
+    Exception = 0x6e787d, StorageClass = 0x6e787d, Include = 0x6e787d,
     Error = 0xb7606a, WarningMsg = 0xc56e77,
     ['@comment.error'] = 0xb7606a, ['@comment.warning'] = 0xc56e77,
   }
@@ -49,6 +52,9 @@ local ok, err = xpcall(function()
   for _, name in ipairs({ 'NoiceCmdlineIcon', 'NoiceCmdlineIconCmdline', 'NoiceCmdlineIconSearch' }) do
     assert(vim.deep_equal(original[name], updated[name]), name .. ' changed')
   end
+  assert(colour('BlinkCmpMenu') == 0x807769 and colour('BlinkCmpMenuSelection') == 0xd4a27b)
+  assert(updated.BlinkCmpMenuSelection.bg == 0x42372d and updated.BlinkCmpMenuSelection.bold)
+  for _, group in ipairs({ 'BlinkCmpMenu', 'BlinkCmpMenuSelection' }) do updated[group] = original[group] end
   for name, value in pairs(original) do
     if not name:match('^Noice') then
       assert(vim.deep_equal(value, updated[name]), 'unexpected highlight change: ' .. name)
@@ -58,6 +64,7 @@ local ok, err = xpcall(function()
   assert(fzf.fzf_opts['--color']:find('header:#82796d,info:#82796d', 1, true))
   vim.cmd.colorscheme('bean_theme')
   assert(vim.g.colors_name == 'bean' and colour('Comment') == 0x524c44)
+  assert(colour('Operator') == 0x524c44 and colour('BlinkCmpMenuSelection') == 0x968b7a)
   filename_colour(0x5d3036)
 end, debug.traceback)
 if not ok then io.stderr:write(err .. '\n'); vim.cmd('cquit 1') end

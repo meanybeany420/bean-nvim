@@ -10,6 +10,12 @@ local function foreground(colour, groups)
   end
 end
 
+foreground('#7f7569', { 'Operator' })
+foreground('#866c9d', { 'Number', 'Float' })
+foreground('#a16865', { 'Boolean' })
+foreground('#6e787d', { 'Statement', 'Conditional', 'Repeat', 'Keyword', 'Exception', 'StorageClass', 'Include' })
+vim.api.nvim_set_hl(0, 'BlinkCmpMenu', { fg = '#807769', bg = '#090909' })
+vim.api.nvim_set_hl(0, 'BlinkCmpMenuSelection', { fg = '#d4a27b', bg = '#42372d', bold = true })
 foreground('#82796d', { 'Comment' })
 foreground('#6c7c70', { 'String', 'Character' })
 foreground('#b7606a', {

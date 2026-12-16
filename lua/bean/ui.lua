@@ -36,6 +36,9 @@ function M.setup()
   vim.notify = notify
   require("config.ghost").guard_noice()
   require("noice").setup({
+    routes = {
+      { filter = { event = "notify", kind = "info", max_height = 1 }, view = "mini", opts = { timeout = 1200 } },
+    },
     cmdline = { enabled = true, view = "cmdline_popup" },
     views = {
       cmdline_popup = {

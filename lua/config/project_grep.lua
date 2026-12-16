@@ -1,25 +1,5 @@
-local M = {}
-local markers = { '.git', 'go.mod', 'package.json', 'pyproject.toml', 'Cargo.toml',
-  'Makefile', 'CMakeLists.txt', 'pom.xml', 'build.gradle', 'build.gradle.kts' }
-
-function M.root()
-  if vim.bo.filetype == 'oil' then
-    return require('oil').get_current_dir()
-  end
-  local filename = vim.api.nvim_buf_get_name(0)
-  local start = vim.bo.buftype == '' and filename ~= '' and vim.fs.dirname(filename) or vim.fn.getcwd()
-  -- A dotfiles marker in HOME must not turn Project into Global.
-  local directory, home = start, vim.uv.os_homedir()
-  while directory and directory ~= home do
-    for _, marker in ipairs(markers) do
-      if vim.uv.fs_stat(vim.fs.joinpath(directory, marker)) then return directory end
-    end
-    local parent = vim.fs.dirname(directory)
-    directory = parent ~= directory and parent or nil
-  end
-  return start
-end
-
+local ui = require('config.picker')
+local M = { root = ui.root }
 local api, fn = vim.api, vim.fn
 local scopes = { 'Project', 'Global', 'Document' }
 local last
@@ -73,8 +53,7 @@ local function jump(entry, ticks)
 end
 
 local function picker(state)
-  if not api.nvim_win_is_valid(state.win) or api.nvim_get_current_win() ~= state.win
-      or api.nvim_get_current_buf() ~= state.origin then return end
+  if not ui.owns(state) then return end
   local scope = scopes[state.scope]
   local root = scope == 'Global' and state.global or state.project
   local dir = fn.tempname()
@@ -82,16 +61,6 @@ local function picker(state)
   local function cleanup() fn.delete(dir, 'rf') end
   local ok, ticks = pcall(snapshot, dir, root, scope == 'Document', state.origin)
   if not ok then cleanup(); error(ticks) end
-
-  -- Keep the real path and byte offset separate from the printable result.
-  local function preview(_, opts, config)
-    local base = require('fzf-lua.previewer.builtin').buffer_or_file
-    local instance = base:new(opts, config)
-    function instance:entry_to_file(row)
-      return decode(root, row) or {}
-    end
-    return instance
-  end
 
   local function finish(rows, opts)
     local entry = decode(root, rows[1])
@@ -109,61 +78,22 @@ local function picker(state)
     state.scope = state.scope % #scopes + 1
     picker(state)
   end
-  local function directory(rows, opts)
-    finish(rows, opts)
-    vim.ui.input({ prompt = 'Search in: ', completion = 'dir', default = state.global .. '/' }, function(path)
-      if path and path ~= '' then
-        if path == '~' or path:sub(1, 2) == '~/' then path = vim.uv.os_homedir() .. path:sub(2) end
-        if path:sub(1, 1) ~= '/' then path = vim.fs.joinpath(fn.getcwd(), path) end
-        path = vim.fs.normalize(path, { expand_env = false })
-        if fn.isdirectory(path) == 1 then
-          state.scope, state.global, state.positions.Global = 2, path, nil
-        else
-          vim.notify('Not a directory: ' .. fn.strtrans(path), vim.log.levels.WARN)
-        end
-      end
-      vim.schedule(function() picker(state) end)
-    end)
-  end
 
   local script = fn.stdpath('config') .. '/scripts/bean-grep.py'
   local cmd = 'python3 ' .. fn.shellescape(script) .. ' matches <query> ' .. fn.shellescape(dir .. '/manifest')
-  local history = fn.stdpath('state') .. '/bean-search-history'
-  if fn.filereadable(history) == 0 then fn.writefile({}, history, 's'); fn.setfperm(history, 'rw-------') end
+  local options = ui.options('search', scope, scope ~= 'Document' and root, function(row) return decode(root, row) end)
+  options.query, options.query_delay = state.query, 65
+  options.winopts.on_close = cleanup
+  options.fzf_opts['--no-sort'] = true
   local position = state.positions[scope]
-  local options = {
-    prompt = scope .. '> ', query = state.query, query_delay = 65, multiprocess = false,
-    no_resume = true, no_hide = true, multi = false, stderr_to_stdout = false,
-    previewer = { new = preview, syntax_limit_b = 8 * 1024 * 1024, treesitter = { enabled = true } },
-    hls = { normal = 'Normal', border = 'WinSeparator', preview_normal = 'Normal', live_prompt = 'Normal',
-      preview_border = 'WinSeparator', cursorline = 'Visual', cursor = 'Search' },
-    winopts = {
-      height = 0.96, width = 0.98, backdrop = false, on_close = cleanup,
-      title = scope ~= 'Document' and (' ' .. fn.strtrans(vim.fs.basename(root)) .. ' ') or nil,
-      border = { '┌', '─', '┬', '', '┴', '─', '└', '│' },
-      preview = { layout = 'horizontal', horizontal = 'right:56%', scrollbar = false,
-        border = { '┬', '─', '┐', '│', '┘', '─', '┴', '│' }, delay = 35 },
-    },
-    fzf_opts = {
-      ['--delimiter'] = '\\t', ['--with-nth'] = '2..', ['--no-sort'] = true,
-      ['--layout'] = 'reverse', ['--info'] = 'inline-right', ['--no-separator'] = true,
-      ['--pointer'] = '›', ['--no-multi-line'] = true,
-      ['--history'] = history, ['--history-size'] = '100', ['--highlight-line'] = true,
-      ['--color'] = require('config.file_finder').view.colours(),
-    },
-    keymap = {
-      builtin = { ['<C-d>'] = 'preview-half-page-down', ['<C-u>'] = 'preview-half-page-up' },
-      fzf = { ['ctrl-j'] = 'down', ['ctrl-k'] = 'up', ['ctrl-p'] = 'prev-history', ['ctrl-n'] = 'next-history',
-        load = position and position > 1 and ('pos(%d)+unbind(load)'):format(position) or nil },
-    },
-    actions = {
-      tab = cycle, ['ctrl-o'] = directory, esc = finish,
-      enter = function(rows, opts)
-        local entry = finish(rows, opts)
-        if not entry then return picker(state) end
-        if api.nvim_get_current_win() == state.win and api.nvim_get_current_buf() == state.origin then jump(entry, ticks) end
-      end,
-    },
+  if position and position > 1 then options.keymap.fzf.load = ('pos(%d)+unbind(load)'):format(position) end
+  options.actions = {
+    tab = cycle, ['ctrl-o'] = ui.directory(state, 2, finish, picker), esc = finish,
+    enter = function(rows, opts)
+      local entry = finish(rows, opts)
+      if not entry then return picker(state) end
+      if ui.owns(state) then jump(entry, ticks) end
+    end,
   }
   local started, err = pcall(require('fzf-lua').fzf_live, cmd, options)
   if not started then cleanup(); error(err) end

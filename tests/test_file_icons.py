@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 from pathlib import Path
@@ -27,7 +28,15 @@ class FileIconsTest(unittest.TestCase):
                 input=b"\0".join(paths) + b"\0", capture_output=True,
             )
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
-        self.assertEqual(result.stdout, b"".join(icon + b"\t" + path + b"\0" for icon, path in zip(expected, paths)))
+        rows = result.stdout.splitlines()
+        self.assertEqual(len(rows), len(paths))
+        for row, path, icon in zip(rows, paths, expected):
+            key, glyph, filename, directory = row.split(b'\t')
+            self.assertEqual(base64.b64decode(key), path)
+            self.assertEqual(glyph, icon)
+            self.assertTrue(filename.decode().isprintable())
+        self.assertIn(b'main.lua\t', rows[0])
+        self.assertIn(b'src/', rows[0])
 
 
 if __name__ == "__main__":
