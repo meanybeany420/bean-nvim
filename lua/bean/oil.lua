@@ -9,6 +9,7 @@ function M.setup()
         show_hidden = false,
       },
     })
+    require("bean.oil_icons").setup(oil)
 
     local pending_cursor
     local group = vim.api.nvim_create_augroup("OilFollowCreatedEntry", { clear = true })

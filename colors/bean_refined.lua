@@ -19,3 +19,8 @@ foreground('#c56e77', {
   'DiagnosticWarn', 'DiagnosticVirtualTextWarn', 'DiagnosticSignWarn', 'WarningMsg', '@comment.warning',
 })
 vim.api.nvim_set_hl(0, 'BeanRefinedStatusLine', { fg = '#ad727a', bg = require('bean_theme.palette').bg0 })
+
+local oil_directory = '#788269'
+local oil_repository = '#854c54'
+foreground(oil_directory, { 'BeanOilDirectoryIcon' })
+foreground(oil_repository, { 'BeanOilRepositoryIcon' })
