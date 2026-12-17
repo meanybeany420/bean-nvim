@@ -2,8 +2,10 @@
 
 
 
-On this machine `nvim` and `nvim-bean` both open Bean. Elsewhere use `NVIM_APPNAME=nvim-bean nvim`.
-Original Bean is the default. Try `:colorscheme bean_refined`; return with `:colorscheme bean_theme`.
+Set `NVIM_APPNAME` to `nvim-bean` before launching Neovim. On macOS or Linux, run `NVIM_APPNAME=nvim-bean nvim`. In Windows PowerShell, run `$env:NVIM_APPNAME = 'nvim-bean'; nvim`.
+Bean Refined is the default. Use `:colorscheme bean_theme` for the original palette.
+
+Clean startup was tested with Neovim 0.12.7 on Linux x64, macOS ARM64 and native Windows x64. Desktop integrations and external tools were not part of those checks.
 
 - Bean theme, the same statusline and command-line styling
 - Oil and file icons (`Space e`), also opens on an empty launch

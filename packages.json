@@ -80,6 +80,26 @@
     "version": "87b1a3506211538f460786c23f98ec63ad9af4e5"
   },
   {
+    "name": "live-preview.nvim",
+    "src": "https://github.com/brianhuster/live-preview.nvim",
+    "version": "dad92ae9599f9b19a7dffe7d597d3376c110b818"
+  },
+  {
+    "name": "nvim-dap",
+    "src": "https://github.com/mfussenegger/nvim-dap",
+    "version": "cfa2d58f4537aca6ca83e2de1a0d9f1491121264"
+  },
+  {
+    "name": "nvim-nio",
+    "src": "https://github.com/nvim-neotest/nvim-nio",
+    "version": "edcc181a875301dd21840189aa2f2f9ad69fc172"
+  },
+  {
+    "name": "nvim-dap-ui",
+    "src": "https://github.com/rcarriga/nvim-dap-ui",
+    "version": "cc9dd33aade7f20bae414d0cba163bc60d4d4b43"
+  },
+  {
     "name": "noice.nvim",
     "src": "https://github.com/folke/noice.nvim",
     "version": "7bfd942445fb63089b59f97ca487d605e715f155"

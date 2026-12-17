@@ -13,6 +13,7 @@ function M.setup()
     ignorecase = true, smartcase = true, incsearch = true,
     wrap = false, splitright = true, splitbelow = true,
     signcolumn = "yes", laststatus = 3, showmode = false, showtabline = 0,
+    report = 9999, -- Keep routine yank/delete/paste line counts quiet.
     updatetime = 200, timeout = true, timeoutlen = 1000, ttimeoutlen = 10,
     undofile = true, swapfile = true, clipboard = "unnamedplus",
     mouse = "a", conceallevel = 2, pumheight = 10,
