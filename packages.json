@@ -1,5 +1,10 @@
 [
   {
+    "name": "fzf-lua",
+    "src": "https://github.com/ibhagwan/fzf-lua",
+    "version": "eabc3960f3b6748f4d799ab7d5774538b5150f4c"
+  },
+  {
     "name": "mini.icons",
     "src": "https://github.com/echasnovski/mini.icons",
     "version": "9e4c1645ce2b78afd6191b6be2c38bc0f998dd48"

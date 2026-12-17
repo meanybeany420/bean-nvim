@@ -21,7 +21,7 @@ require("mason").setup({ registry_cache = { refresh = false } })
 lsp.setup()
 check(require("mason.settings").current.install_root_dir == vim.fn.stdpath("data") .. "/mason", "isolated Mason root")
 check(vim.deep_equal(require("mason-lspconfig.settings").current.ensure_installed, {}), "startup must not install servers")
-check(require("mason-lspconfig.settings").current.automatic_enable == true, "enable any user-installed server")
+check(vim.deep_equal(require("mason-lspconfig.settings").current.automatic_enable, { exclude = { "stylua" } }), "keep StyLua CLI only")
 for _, server in ipairs(lsp.main_servers) do
   local cfg = vim.lsp.config[server]
   check(cfg and cfg.cmd and cfg.filetypes, "upstream defaults available for " .. server)
@@ -40,33 +40,41 @@ else
   check(caps.textDocument.completion.completionItem.snippetSupport, "completion capabilities merged")
 end
 check(vim.lsp.config.lua_ls.settings.Lua.diagnostics.globals[1] == "vim", "Lua understands vim")
--- Test policy callbacks directly, without a server or fabricated LSP responses.
-local native = vim.lsp.config.pyright
-check(type(native.on_init) == "function", "highlight policy must exist")
-local non_go = { name = "pyright", server_capabilities = { semanticTokensProvider = {}, inlayHintProvider = true } }
-native.on_init(non_go)
-check(non_go.server_capabilities.semanticTokensProvider == nil, "non-Go semantic tokens disabled for Bean highlighting")
-check(non_go.server_capabilities.inlayHintProvider == nil, "native hint provider disabled")
-local go_client = { name = "gopls", server_capabilities = { semanticTokensProvider = {}, inlayHintProvider = true } }
-native.on_init(go_client)
-check(go_client.server_capabilities.semanticTokensProvider ~= nil, "Go semantic tokens preserved")
+-- Invoke only Bean's real attach callback, not unrelated plugins' handlers.
 local buf = vim.api.nvim_create_buf(true, false)
 vim.lsp.inlay_hint.enable(true, { bufnr = buf })
--- Pyright supplies its own upstream on_attach; Bean also applies policy via LspAttach.
-vim.lsp.config.bashls.on_attach(non_go, buf)
+local callback = vim.api.nvim_get_autocmds({ group = "BeanLsp", event = "LspAttach" })[1].callback
+local original = vim.lsp.get_client_by_id
+for _, name in ipairs({ "pyright", "gopls" }) do
+  local capabilities = { semanticTokensProvider = {}, inlayHintProvider = true }
+  vim.lsp.get_client_by_id = function() return { name = name, server_capabilities = capabilities } end
+  callback({ buf = buf, data = { client_id = -1 } })
+  vim.lsp.get_client_by_id = original
+  check((capabilities.semanticTokensProvider ~= nil) == (name == "gopls"), "Go-only semantic tokens")
+  check(capabilities.inlayHintProvider == nil, "native hint provider disabled")
+end
+check(vim.lsp.config.bashls.on_attach == nil, "no duplicate attach hook")
+vim.api.nvim_buf_call(buf, function()
+  check(vim.tbl_isempty(vim.fn.maparg('gr', 'n', false, true)) and vim.fn.maparg('grr', 'n', false, true).desc:find('references'), 'native references')
+end)
 check(not vim.lsp.inlay_hint.is_enabled({ bufnr = buf }), "attach disables native inlay labels")
 check(vim.diagnostic.is_enabled({ bufnr = buf }), "diagnostics remain enabled")
-for _, key in ipairs({ "gd", "gD", "gr", "gI", "gy", "K", "<leader>cr", "<leader>ca", "<leader>cd", "<leader>cf", "]d", "[d" }) do
+for _, key in ipairs({ "gd", "gD", "gI", "gy", "K", "<leader>cr", "<leader>ca", "<leader>cd", "]d", "[d" }) do
   vim.api.nvim_buf_call(buf, function()
     local map = vim.fn.maparg(key, "n", false, true)
     check(map.buffer == 1 and map.callback ~= nil, "buffer-local LSP mapping: " .. key)
   end)
 end
 local format_called = false
-package.loaded.conform = { format = function(opts) format_called = opts.async and opts.lsp_format == "fallback" end }
+local saved_conform = package.loaded.conform
+package.loaded.conform = {
+  setup = function() end,
+  format = function(opts) format_called = opts.async and opts.lsp_format == "fallback" end,
+}
+require('bean.format').setup()
 vim.api.nvim_buf_call(buf, function() vim.fn.maparg("<leader>cf", "n", false, true).callback() end)
 check(format_called, "format mapping prefers Conform with LSP fallback")
-package.loaded.conform = nil
+package.loaded.conform = saved_conform
 local before = #vim.api.nvim_get_autocmds({ group = "BeanLsp" })
 lsp.setup()
 check(#vim.api.nvim_get_autocmds({ group = "BeanLsp" }) == before, "setup does not duplicate handlers")

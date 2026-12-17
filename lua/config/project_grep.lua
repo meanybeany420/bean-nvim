@@ -1,129 +1,113 @@
-local M = {}
-local markers = { '.git', 'go.mod', 'package.json', 'pyproject.toml', 'Cargo.toml',
-  'Makefile', 'CMakeLists.txt', 'pom.xml', 'build.gradle', 'build.gradle.kts' }
+local ui = require('config.picker')
+local M = { root = ui.root }
+local api, fn = vim.api, vim.fn
+local scopes = { 'Project', 'Global', 'Document' }
+local last
 
-function M.root()
-  if vim.bo.filetype == 'oil' then
-    return require('oil').get_current_dir()
-  end
-  local filename = vim.api.nvim_buf_get_name(0)
-  local start = vim.bo.buftype == '' and filename ~= '' and vim.fs.dirname(filename) or vim.fn.getcwd()
-  local directory = start
-  while directory do
-    for _, marker in ipairs(markers) do
-      if vim.uv.fs_stat(vim.fs.joinpath(directory, marker)) then return directory end
+-- One private snapshot per picker, never a copy on each keystroke.
+local function snapshot(dir, root, document, origin)
+  local buffers, ticks = {}, {}
+  for _, buf in ipairs(document and { origin } or api.nvim_list_bufs()) do
+    if api.nvim_buf_is_loaded(buf) and (document or (vim.bo[buf].buftype == '' and vim.bo[buf].modified)) then
+      local path = api.nvim_buf_get_name(buf)
+      if document or path == '' or vim.startswith(path, root == '/' and '/' or root .. '/') then
+        local file = dir .. '/' .. buf
+        local count = api.nvim_buf_line_count(buf)
+        for start = 0, count - 1, 4096 do
+          local chunk = api.nvim_buf_get_lines(buf, start, math.min(count, start + 4096), false)
+          assert(fn.writefile(chunk, file, 'a') == 0, 'Cannot snapshot buffer')
+        end
+        ticks[buf] = api.nvim_buf_get_changedtick(buf)
+        table.insert(buffers, { bufnr = buf, path = path, file = file })
+      end
     end
-    local parent = vim.fs.dirname(directory)
-    directory = parent ~= directory and parent or nil
   end
-  return start
+  local data = { root = root, document = document, buffers = buffers }
+  assert(fn.writefile({ vim.json.encode(data) }, dir .. '/manifest') == 0)
+  return ticks
 end
 
-function M.open()
-  if vim.bo.filetype == 'bean_grep' then return end
-  local root = M.root()
-  if not root or vim.fn.isdirectory(root) ~= 1 then
-    vim.notify('Content search needs a local directory', vim.log.levels.WARN)
-    return
-  end
-  for _, executable in ipairs({ 'rg', 'fzf', 'python3' }) do
-    if vim.fn.executable(executable) ~= 1 then
-      vim.notify('Content search requires ' .. executable, vim.log.levels.ERROR)
-      return
+local function decode(root, row)
+  local raw = row and row:match('^({.-})\t')
+  if not raw then return end
+  local entry = vim.json.decode(raw)
+  local path = vim.base64.decode(entry.path)
+  entry.path = path:sub(1, 1) == '/' and path or vim.fs.joinpath(root, (path:gsub('^%./', '')))
+  entry.col = entry.column
+  return entry
+end
+
+local function jump(entry, ticks)
+  if entry.bufnr then
+    if not api.nvim_buf_is_loaded(entry.bufnr) or ticks[entry.bufnr] ~= api.nvim_buf_get_changedtick(entry.bufnr) then
+      return vim.notify('Buffer changed; resume search to refresh', vim.log.levels.WARN)
     end
+    api.nvim_set_current_buf(entry.bufnr)
+  elseif fn.filereadable(entry.path) == 1 then
+    vim.cmd('hide edit ' .. fn.fnameescape(entry.path))
+  else
+    return vim.notify('Search result no longer readable', vim.log.levels.WARN)
   end
-  local view = require('config.file_finder').view
-  local state = view.capture()
-  local term = vim.api.nvim_create_buf(false, true)
-  local result = vim.fn.tempname()
-  local active, job, winclosed = true, nil, nil
-  local function cleanup()
-    active = false
-    if winclosed then pcall(vim.api.nvim_del_autocmd, winclosed); winclosed = nil end
-    if job then vim.fn.jobstop(job); job = nil end
-    vim.fn.delete(result)
-    view.restore_options(state)
-    if vim.api.nvim_buf_is_valid(term) then vim.api.nvim_buf_delete(term, { force = true }) end
+  api.nvim_win_set_cursor(0, { math.min(entry.line, api.nvim_buf_line_count(0)), entry.col - 1 })
+  vim.cmd.normal({ 'zvzz', bang = true })
+end
+
+local function picker(state)
+  if not ui.owns(state) then return end
+  local scope = scopes[state.scope]
+  local root = scope == 'Global' and state.global or state.project
+  local dir = fn.tempname()
+  assert(fn.mkdir(dir, '', 448) == 1, 'Cannot create private search directory')
+  local function cleanup() fn.delete(dir, 'rf') end
+  local ok, ticks = pcall(snapshot, dir, root, scope == 'Document', state.origin)
+  if not ok then cleanup(); error(ticks) end
+
+  local function finish(rows, opts)
+    local entry = decode(root, rows[1])
+    local query = opts.last_query or ''
+    -- fzf leaves old rows visible until the replacement stream starts.
+    if entry and entry.stamp ~= fn.sha256(query):sub(1, 16) then entry = nil end
+    if query ~= state.query then state.positions = {} end
+    state.query = query
+    state.positions[scope] = entry and entry.rank
+    if query ~= '' then last = vim.deepcopy(state) end
+    return entry
   end
-  local function check_left()
-    vim.schedule(function()
-      if active and (not vim.api.nvim_win_is_valid(state.win) or vim.api.nvim_win_get_buf(state.win) ~= term) then
-        cleanup()
-      end
-    end)
+  local function cycle(rows, opts)
+    finish(rows, opts)
+    state.scope = state.scope % #scopes + 1
+    picker(state)
   end
-  vim.api.nvim_create_autocmd('BufWinLeave', { buffer = term, callback = check_left })
-  winclosed = vim.api.nvim_create_autocmd('WinClosed', {
-    pattern = tostring(state.win), once = true, callback = function() vim.schedule(cleanup) end,
-  })
-  vim.api.nvim_win_set_buf(state.win, term)
-  vim.bo[term].bufhidden = 'wipe'
-  vim.bo[term].filetype = 'bean_grep'
-  for key, value in pairs({ number = false, relativenumber = false, cursorline = false,
-    signcolumn = 'no', foldcolumn = '0', list = false, wrap = false, spell = false }) do
-    vim.api.nvim_set_option_value(key, value, { win = state.win })
-  end
-  local header = 'Search contents · ' .. vim.fn.strtrans(root)
-    .. '\nType text · Enter open · Esc back · Ctrl-j/k move · smart case'
-  job = vim.fn.jobstart({ 'python3', vim.fn.stdpath('config') .. '/scripts/bean-grep.py',
-    'ui', root, result, view.colours(), header }, {
-    term = true, cwd = root,
-    on_exit = function(_, code)
-      vim.schedule(function()
-        local file = io.open(result, 'rb')
-        local output = file and file:read('*a') or ''
-        if file then file:close() end
-        vim.fn.delete(result)
-        job = nil
-        if not active then return end
-        if not vim.api.nvim_win_is_valid(state.win) or vim.api.nvim_win_get_buf(state.win) ~= term then
-          cleanup()
-          return
-        end
-        active = false
-        vim.api.nvim_win_call(state.win, function()
-          vim.cmd.stopinsert()
-          view.restore_options(state)
-          local record = output:match('^(.-)%z')
-          local decoded, match = pcall(vim.json.decode, record and record:match('^[^\t]+') or '')
-          local path
-          if code == 0 and decoded and type(match) == 'table' and type(match.path) == 'string'
-            and type(match.line) == 'number' and type(match.column) == 'number' then
-            local valid, relative = pcall(vim.base64.decode, match.path)
-            if valid then path = vim.fs.joinpath(root, relative) end
-          end
-          if path and vim.fn.filereadable(path) == 1 then
-            vim.cmd('hide edit ' .. vim.fn.fnameescape(path))
-            local line = math.max(1, math.min(match.line, vim.api.nvim_buf_line_count(0)))
-            local text = vim.api.nvim_buf_get_lines(0, line - 1, line, false)[1]
-            vim.api.nvim_win_set_cursor(0, { line, math.max(0, math.min(match.column - 1, #text)) })
-            vim.cmd.normal({ 'zvzz', bang = true })
-          else
-            view.restore(state)
-            if path then
-              vim.notify('Search match is no longer readable: ' .. vim.fn.strtrans(path), vim.log.levels.WARN)
-            elseif code ~= 0 and code ~= 1 and code ~= 130 and code ~= 143 then
-              vim.notify('Content search exited with status ' .. code, vim.log.levels.ERROR)
-            end
-          end
-        end)
-        cleanup()
-      end)
+
+  local script = fn.stdpath('config') .. '/scripts/bean-grep.py'
+  local cmd = 'python3 ' .. fn.shellescape(script) .. ' matches <query> ' .. fn.shellescape(dir .. '/manifest')
+  local options = ui.options('search', scope, scope ~= 'Document' and root, function(row) return decode(root, row) end)
+  options.query, options.query_delay = state.query, 65
+  options.winopts.on_close = cleanup
+  options.fzf_opts['--no-sort'] = true
+  local position = state.positions[scope]
+  if position and position > 1 then options.keymap.fzf.load = ('pos(%d)+unbind(load)'):format(position) end
+  options.actions = {
+    tab = cycle, ['ctrl-o'] = ui.directory(state, 2, finish, picker), esc = finish,
+    enter = function(rows, opts)
+      local entry = finish(rows, opts)
+      if not entry then return picker(state) end
+      if ui.owns(state) then jump(entry, ticks) end
     end,
-  })
-  if job <= 0 then
-    job = nil
-    view.restore(state)
-    cleanup()
-    vim.notify('Could not start content search', vim.log.levels.ERROR)
-    return
+  }
+  local started, err = pcall(require('fzf-lua').fzf_live, cmd, options)
+  if not started then cleanup(); error(err) end
+end
+
+function M.open(resume)
+  if vim.bo.filetype == 'fzf' then return end
+  for _, exe in ipairs({ 'rg', 'fzf', 'python3' }) do
+    if fn.executable(exe) ~= 1 then return vim.notify('Content search requires ' .. exe, vim.log.levels.ERROR) end
   end
-  local running = job
-  vim.keymap.set('t', '<Esc>', function() vim.api.nvim_chan_send(running, '\27') end,
-    { buffer = term, silent = true, nowait = true })
-  vim.keymap.set('n', '<Esc>', function() vim.fn.jobstop(running) end,
-    { buffer = term, silent = true, nowait = true })
-  vim.cmd.startinsert()
+  local state = resume and last and vim.deepcopy(last) or { scope = 1, query = '', positions = {}, global = vim.uv.os_homedir() }
+  state.win, state.origin = api.nvim_get_current_win(), api.nvim_get_current_buf()
+  state.project = vim.fs.normalize(M.root() or fn.getcwd(), { expand_env = false })
+  picker(state)
 end
 
 return M

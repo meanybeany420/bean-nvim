@@ -14,7 +14,7 @@ function M.setup()
     wrap = false, splitright = true, splitbelow = true,
     signcolumn = "yes", laststatus = 3, showmode = false, showtabline = 0,
     updatetime = 200, timeout = true, timeoutlen = 1000, ttimeoutlen = 10,
-    undofile = true, swapfile = false, clipboard = "unnamedplus",
+    undofile = true, swapfile = true, clipboard = "unnamedplus",
     mouse = "a", conceallevel = 2, pumheight = 10,
     completeopt = "menu,menuone,noselect", winborder = "rounded",
   }
