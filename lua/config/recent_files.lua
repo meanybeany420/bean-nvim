@@ -1,5 +1,10 @@
 local M = {}
-local visited = {}
+local visited, visits = {}, {}
+
+-- The picker needs repeated visits, but Recents must stay deduplicated.
+function M.ranking_history()
+  return vim.list_extend(vim.deepcopy(visits), vim.list_slice(vim.v.oldfiles, 1, 100))
+end
 
 function M.files()
   local files, seen = {}, {}
@@ -32,13 +37,23 @@ function M.open()
 end
 
 function M.setup()
+  local function visit(path)
+    table.insert(visits, 1, path)
+    visits[257] = nil
+  end
   local function record(event)
     local buf = event and event.buf or vim.api.nvim_get_current_buf()
+    if vim.bo[buf].filetype == 'oil' then
+      local dir = require('oil').get_current_dir(buf)
+      if dir and (not event or event.event == 'BufEnter') then visit(dir) end
+      return
+    end
     local path = vim.api.nvim_buf_get_name(buf)
     if vim.bo[buf].buftype ~= "" or path == "" or vim.fn.filereadable(path) ~= 1 then
       return
     end
     path = vim.fs.normalize(path, { expand_env = false })
+    if not event or event.event == 'BufEnter' then visit(path) end
     for i = #visited, 1, -1 do
       if visited[i] == path then
         table.remove(visited, i)

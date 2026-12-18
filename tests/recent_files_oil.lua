@@ -1,9 +1,12 @@
+local ui = dofile(vim.fn.stdpath("config") .. "/tests/picker.lua")
 local root = vim.fn.tempname()
 vim.fn.mkdir(root, "p")
 vim.fn.writefile({ "a" }, root .. "/a.txt")
 vim.fn.writefile({ "b" }, root .. "/b.txt")
 local ok, err = pcall(function()
   local oil = require("oil")
+  local recent = require('config.recent_files')
+  if vim.fn.exists(':RecentFiles') == 0 then recent.setup() end
   local ready = false
   oil.open(root, {}, function() ready = true end)
   assert(vim.wait(3000, function() return ready end), "Oil must load")
@@ -15,10 +18,15 @@ local ok, err = pcall(function()
   end
   local origin = vim.api.nvim_get_current_buf()
   local url = vim.api.nvim_buf_get_name(origin)
-  require("config.recent_files").open()
-  require("oil.view").delete_hidden_buffers()
-  assert(not vim.api.nvim_buf_is_valid(origin), "Exercise Oil's real hidden-buffer cleanup")
-  vim.fn.maparg("<Esc>", "n", false, true).callback()
+  vim.v.oldfiles = { root .. '/a.txt' }
+  assert(recent.ranking_history()[1] == oil.get_current_dir(), 'Missing Oil visit in ranking')
+  assert(not vim.tbl_contains(recent.files(), root) and not vim.tbl_contains(recent.files(), oil.get_current_dir()),
+    'Keep folders out of Recents')
+  recent.open()
+  ui.screen('Recent>'); ui.screen('a.txt')
+  require('oil.view').delete_hidden_buffers()
+  assert(vim.api.nvim_buf_is_valid(origin), 'Oil remains visible under picker')
+  ui.close(origin)
   assert(vim.wait(3000, function()
     local entry = vim.bo.filetype == "oil" and oil.get_cursor_entry()
     return entry and entry.name == "b.txt"

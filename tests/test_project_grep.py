@@ -67,6 +67,96 @@ class ProjectGrep(unittest.TestCase):
             handle.write(b'raw_path_token\n')
         self.assertEqual(base64.b64decode(search('raw_path_token')[0]['path']), b'./invalid-\xff.txt')
 
+    def test_rank_before_limiting_and_choose_best_occurrence(self):
+        (self.root / 'source').write_text('preloaded\n' * 1000 +
+            'loadConfig()\npreloaded; load()\nfunction load()\n')
+        hits = self.search('load')
+        self.assertEqual(len(hits), 1000)
+        self.assertEqual([(h['line'], h['column']) for h in hits[:3]],
+                         [(1003, 10), (1002, 12), (1001, 1)])
+
+    def test_late_initials_and_compact_ordered_terms(self):
+        (self.root / 'a').write_text('fileBufferReader\n' * 20001 + 'f_b_r\n')
+        self.assertEqual(self.search('fbr')[0]['line'], 20002)
+        (self.root / 'a').write_text('buffer file\nfile other buffer\nfileBuffer\nfile_buffer\nfile buffer\n')
+        hits = self.search('file buffer')
+        self.assertEqual([h['line'] for h in hits], [5, 3, 4, 2, 1])
+
+    def test_nearby_ties_and_repetitive_files(self):
+        (self.root / 'z').mkdir()
+        (self.root / 'z/near').write_text('token\n' * 1001)
+        (self.root / 'a').write_text('token\n')
+        manifest = self.manifest([])
+        data = json.loads(manifest.read_text())
+        data['origin'] = str(self.root / 'z/editor')
+        manifest.write_text(json.dumps(data))
+        hits = self.search('token', manifest)
+        self.assertEqual([base64.b64decode(h['path']) for h in hits[:2]], [b'./z/near', b'./a'])
+
+    def test_non_utf8_origin_and_dirty_path(self):
+        manifest = self.manifest([(self.root / 'rawfile', 'unsaved')])
+        data = json.loads(manifest.read_text())
+        data['origin'] = data['buffers'][0]['path']
+        manifest.write_bytes(json.dumps(data).encode().replace(b'rawfile', b'raw\xfffile'))
+        hits = self.search('unsaved', manifest)
+        self.assertEqual(base64.b64decode(hits[0]['path']), b'./raw\xfffile')
+
+    def test_fuzzy_fallback_only_for_sparse_literals(self):
+        source = self.root / 'source'
+        source.write_text('load()\n' * 40 + 'local old array data\n')
+        self.assertEqual(len(self.search('load')), 40)
+        source.write_text('load()\nlocal old array data\n')
+        self.assertEqual([hit['line'] for hit in self.search('load')], [1, 2])
+
+    @unittest.skipUnless(hasattr(os, 'pidfd_open'), 'Linux warm worker')
+    def test_warm_worker_reuses_process_and_reloads_manifest(self):
+        import socket
+        manifest = self.manifest([('', 'firstValue')], True)
+        with subprocess.Popen(['python3', SCRIPT, 'serve', manifest], env=self.env,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE) as server:
+            assert server.stdin is not None and server.stdout is not None
+            try:
+                self.assertTrue(select.select([server.stdout], [], [], 3)[0])
+                self.assertEqual(server.stdout.readline(), b'ready\n')
+                for query in ('firstValue', 'secondValue'):
+                    self.manifest([('', query)], True)
+                    with socket.socket(socket.AF_UNIX) as client:
+                        client.settimeout(3)
+                        client.connect(str(self.work / 'grep.sock'))
+                        client.sendall(query.encode() + b'\0')
+                        with client.makefile('rb') as stream:
+                            rows = stream.readlines()
+                    self.assertEqual(len(rows), 1)
+                    self.assertIn(query.encode(), rows[0])
+            finally:
+                server.stdin.close()
+                server.wait(timeout=3)
+            self.assertEqual(server.returncode, 0)
+
+    def test_current_definition_streams_before_scan_ends_without_duplicates(self):
+        import runpy
+        from unittest.mock import patch
+        worker = runpy.run_path(str(SCRIPT))
+        manifest = self.manifest([])
+        data = json.loads(manifest.read_text())
+        data['origin'] = str(self.root / 'source')
+        manifest.write_text(json.dumps(data))
+        sent = []
+
+        def rows(sources, case, pattern, structured):
+            if pattern != 'load':
+                return
+            yield (b'./source', None), 1, 'def load():'
+            self.assertEqual(len(sent), 1)
+            if not structured:
+                raise worker['NeedJSON']
+            yield (b'./other', None), 2, 'load()'
+
+        with patch.object(worker['Sources'], 'rows', rows), \
+                patch.dict(worker['matches'].__globals__, emit=lambda *args: sent.append(args)):
+            worker['matches']('load', manifest)
+        self.assertEqual([(row[1], row[2]) for row in sent], [(1, b'./source'), (2, b'./other')])
+
     def test_rank_phrase_terms_boundaries_and_loose_subsequences(self):
         lines = ['fxxbxxr token', 'token foo_bar_run', 'token elsewhere fbr',
                  'ñ 😀 FBR token', 'fooBarRun token', 'token', 'fbr']

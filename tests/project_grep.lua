@@ -1,3 +1,5 @@
+-- Leave room for the aligned prompt, long query and inline count.
+vim.o.columns = 114
 vim.opt.rtp:prepend(vim.fn.getcwd())
 vim.cmd.packadd('fzf-lua')
 local home = vim.fn.tempname()
@@ -40,7 +42,19 @@ local ok, err = pcall(function()
     if query then vim.api.nvim_chan_send(channel, query) end
     return channel, term
   end
+  local system, worker, socket = vim.system
+  vim.system = function(argv, ...)
+    local job = system(argv, ...)
+    if argv[3] == 'serve' then
+      worker, socket = job, vim.fs.dirname(argv[4]) .. '/grep.sock'
+    end
+    return job
+  end
   local channel, term = launch('check_password')
+  vim.system = system
+  if vim.fn.executable('nc') == 1 and vim.uv.os_uname().sysname == 'Linux' and #vim.fn.tempname() < 96 then
+    assert(worker and vim.wait(2000, function() return vim.uv.fs_stat(socket) ~= nil end), 'Warm grep not started')
+  end
   assert(vim.wait(5000, function()
     for _, win in ipairs(vim.api.nvim_list_wins()) do
       local lines = vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(win), 1, 2, false)
@@ -51,6 +65,9 @@ local ok, err = pcall(function()
   assert(vim.wait(5000, function() return vim.api.nvim_buf_get_name(0) == target end), 'Enter must open the exact filename')
   assert(vim.api.nvim_win_get_cursor(0)[1] == 2 and vim.api.nvim_win_get_cursor(0)[2] == 7, 'Jump to matching line and byte column')
   assert(vim.bo[origin].modified, 'Preserve unsaved source')
+  if worker then
+    assert(worker:wait(2000).code == 0 and not vim.uv.fs_stat(socket), 'Grep worker leaked after Enter')
+  end
   local literal = "$(touch OWNED) ' [x] $USER; & |"
   local literal_path = root .. '/literal.txt'
   vim.fn.writefile({ literal }, literal_path)
@@ -87,16 +104,30 @@ local ok, err = pcall(function()
       end
     end), 'Preview did not follow selection ' .. line)
   end
-  channel = launch('oceanSignal')
+  -- Replay a real Project row after returning to the same query and scope.
+  local ui = require('config.picker')
+  local cycle, finish_row, old_row = ui.cycle
+  ui.cycle = function(opts, state, count, finish, switch)
+    finish_row = finish
+    cycle(opts, state, count, function(rows, options)
+      old_row = old_row or rows[1]
+      return finish(rows, options)
+    end, switch)
+  end
+  channel, term = launch('oceanSignal')
+  ui.cycle = cycle
+  local original_channel = channel
   screen('3/3')
   send('\t'); screen('Global> oceanSignal'); screen('4/4')
   send('\t'); screen('Document> oceanSignal'); screen('2/2')
+  assert(term == vim.api.nvim_get_current_buf() and original_channel == channel, 'Tab restarted grep')
   send('\10'); preview(2)
   send('\11'); preview(1)
   send('\10'); preview(2)
   send('\t'); screen('Project> oceanSignal'); screen('3/3')
-  send('\t'); screen('Global> oceanSignal'); screen('4/4')
-  send('\t'); screen('Document> oceanSignal'); screen('› 2  oceanSignal'); preview(2)
+  assert(old_row and not finish_row({old_row}, {last_query = 'oceanSignal'}), 'Accepted stale Project row')
+  send('\27[Z'); screen('Document> oceanSignal'); screen('› 2  oceanSignal'); preview(2)
+  assert(term == vim.api.nvim_get_current_buf() and original_channel == channel, 'Shift-Tab restarted grep')
   send('\27')
   assert(vim.wait(3000, function() return vim.api.nvim_get_current_buf() == origin end))
   search.open(true); screen('Document> oceanSignal'); screen('› 2  oceanSignal'); preview(2)
